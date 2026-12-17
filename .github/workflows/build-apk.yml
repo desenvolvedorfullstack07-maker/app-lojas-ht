@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -12,11 +15,12 @@ jobs:
       - name: Baixar código
         uses: actions/checkout@v4
 
-      - name: Extrair app
+      - name: Extrair app e aplicar código atual (overlay)
         run: |
           mkdir -p app
           unzip -q app-lojas-ht.zip -d app
-          ls app
+          if [ -d overlay ]; then cp -r overlay/. app/; fi
+          ls app app/src
 
       - name: Configurar Node
         uses: actions/setup-node@v4
@@ -35,9 +39,11 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Testar lógica
+      - name: Testar lógica e responsividade
         working-directory: app
-        run: npm test
+        run: |
+          npm test
+          npm run typecheck
 
       - name: Gerar projeto Android
         working-directory: app
@@ -47,8 +53,25 @@ jobs:
         working-directory: app/android
         run: ./gradlew assembleRelease --no-daemon
 
+      - name: Preparar APK da release
+        run: |
+          VERSION=$(node -p "require('./app/app.json').expo.version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp app/android/app/build/outputs/apk/release/app-release.apk "Lojas-HT-v$VERSION.apk"
+          ls -lh "Lojas-HT-v$VERSION.apk"
+
       - name: Publicar APK como artefato
         uses: actions/upload-artifact@v4
         with:
           name: lojas-ht-apk
-          path: app/android/app/build/outputs/apk/release/app-release.apk
+          path: Lojas-HT-v*.apk
+
+      - name: Publicar release com o APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Lojas HT v$VERSION — layout responsivo automático para todas as telas: celular pequeno (2 colunas), celular em paisagem (3–4 colunas), tablet (4 colunas) e tablet grande (5 colunas, conteúdo centralizado). Fontes, espaçamentos, foto do produto e sacola se ajustam sozinhos ao girar o aparelho. Catálogo com busca, filtros, favoritos, sacola salva e finalização pelo WhatsApp. APK de teste (fora da Play Store): o Android pode pedir permissão de fonte desconhecida."
+          gh release create "v$VERSION" "Lojas-HT-v$VERSION.apk" \
+            --title "Lojas HT v$VERSION — responsivo todas as telas" \
+            --notes "$NOTES" \
+          || gh release upload "v$VERSION" "Lojas-HT-v$VERSION.apk" --clobber
